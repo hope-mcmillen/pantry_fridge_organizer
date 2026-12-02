@@ -565,12 +565,18 @@ class PantrySection extends StatelessWidget {
                                 children: [
                                   Row(
                                     children: [
-                                      Text(
-                                        title,
-                                        style: const TextStyle(
-                                          fontSize: 21,
-                                          fontWeight: FontWeight.w800,
-                                          color: kInk,
+                                      // Shrinks with "..." on narrow screens
+                                      // so the count always fits beside it.
+                                      Flexible(
+                                        child: Text(
+                                          title,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(
+                                            fontSize: 21,
+                                            fontWeight: FontWeight.w800,
+                                            color: kInk,
+                                          ),
                                         ),
                                       ),
                                       const SizedBox(width: 8),
@@ -770,8 +776,9 @@ class _CountPill extends StatelessWidget {
 // SHELF SCROLL AREA
 // -----------------------------------------------------------------------------
 
-/// Scrollable contents of a shelf, with an always-visible scrollbar and a
-/// "More below" button whenever some cards are out of view.
+/// Scrollable contents of a shelf, with an always-visible scrollbar. When the
+/// cards don't all fit, a button *below* the cards (never on top of them)
+/// says "More below", or "Back to top" once the end is reached.
 class _ShelfScrollArea extends StatefulWidget {
   final Color accent;
   final Widget child;
@@ -784,13 +791,14 @@ class _ShelfScrollArea extends StatefulWidget {
 
 class _ShelfScrollAreaState extends State<_ShelfScrollArea> {
   final ScrollController _controller = ScrollController();
-  bool _moreBelow = false;
+  bool _overflows = false;
+  bool _atBottom = true;
 
   @override
   void initState() {
     super.initState();
-    _controller.addListener(_updateMoreBelow);
-    WidgetsBinding.instance.addPostFrameCallback((_) => _updateMoreBelow());
+    _controller.addListener(_updateScrollState);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _updateScrollState());
   }
 
   @override
@@ -799,21 +807,27 @@ class _ShelfScrollAreaState extends State<_ShelfScrollArea> {
     super.dispose();
   }
 
-  void _updateMoreBelow() {
+  void _updateScrollState() {
     if (!mounted || !_controller.hasClients) {
       return;
     }
     final position = _controller.position;
-    final moreBelow = position.maxScrollExtent - position.pixels > 4;
-    if (moreBelow != _moreBelow) {
-      setState(() => _moreBelow = moreBelow);
+    final overflows = position.maxScrollExtent > 0.5;
+    final atBottom = position.maxScrollExtent - position.pixels <= 4;
+    if (overflows != _overflows || atBottom != _atBottom) {
+      setState(() {
+        _overflows = overflows;
+        _atBottom = atBottom;
+      });
     }
   }
 
-  void _scrollDown() {
+  void _onButtonPressed() {
     final position = _controller.position;
-    final target = (position.pixels + position.viewportDimension * 0.8)
-        .clamp(0.0, position.maxScrollExtent);
+    final target = _atBottom
+        ? 0.0
+        : (position.pixels + position.viewportDimension * 0.8)
+            .clamp(0.0, position.maxScrollExtent);
     _controller.animateTo(
       target,
       duration: const Duration(milliseconds: 300),
@@ -823,70 +837,53 @@ class _ShelfScrollAreaState extends State<_ShelfScrollArea> {
 
   @override
   Widget build(BuildContext context) {
-    return Stack(
+    return Column(
       children: [
-        // Re-check when cards are added, removed or moved between shelves.
-        NotificationListener<ScrollMetricsNotification>(
-          onNotification: (_) {
-            WidgetsBinding.instance
-                .addPostFrameCallback((_) => _updateMoreBelow());
-            return false;
-          },
-          child: Scrollbar(
-            controller: _controller,
-            thumbVisibility: true,
-            interactive: true,
-            thickness: 5,
-            radius: const Radius.circular(3),
-            child: SingleChildScrollView(
+        Expanded(
+          // Re-check when cards are added, removed or moved between shelves.
+          child: NotificationListener<ScrollMetricsNotification>(
+            onNotification: (_) {
+              WidgetsBinding.instance
+                  .addPostFrameCallback((_) => _updateScrollState());
+              return false;
+            },
+            child: Scrollbar(
               controller: _controller,
-              padding: const EdgeInsets.only(top: 4, right: 12, bottom: 36),
-              child: widget.child,
-            ),
-          ),
-        ),
-        Positioned(
-          left: 0,
-          right: 0,
-          bottom: 0,
-          child: IgnorePointer(
-            ignoring: !_moreBelow,
-            child: AnimatedOpacity(
-              opacity: _moreBelow ? 1 : 0,
-              duration: const Duration(milliseconds: 200),
-              child: Container(
-                padding: const EdgeInsets.only(top: 18, bottom: 2),
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    colors: [kPaper.withValues(alpha: 0), kPaper],
-                  ),
-                ),
-                alignment: Alignment.center,
-                child: ActionChip(
-                  key: const ValueKey('more-below'),
-                  onPressed: _scrollDown,
-                  avatar: Icon(
-                    Icons.keyboard_arrow_down,
-                    size: 18,
-                    color: widget.accent,
-                  ),
-                  label: const Text('More below'),
-                  labelStyle: TextStyle(
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w700,
-                    color: widget.accent,
-                  ),
-                  backgroundColor: kCream,
-                  side: BorderSide(color: widget.accent.withValues(alpha: 0.6)),
-                  visualDensity: VisualDensity.compact,
-                  materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                ),
+              thumbVisibility: true,
+              interactive: true,
+              thickness: 5,
+              radius: const Radius.circular(3),
+              child: SingleChildScrollView(
+                controller: _controller,
+                padding: const EdgeInsets.only(top: 4, right: 12, bottom: 8),
+                child: widget.child,
               ),
             ),
           ),
         ),
+        if (_overflows)
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: ActionChip(
+              key: const ValueKey('more-below'),
+              onPressed: _onButtonPressed,
+              avatar: Icon(
+                _atBottom ? Icons.keyboard_arrow_up : Icons.keyboard_arrow_down,
+                size: 18,
+                color: widget.accent,
+              ),
+              label: Text(_atBottom ? 'Back to top' : 'More below'),
+              labelStyle: TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w700,
+                color: widget.accent,
+              ),
+              backgroundColor: kCream,
+              side: BorderSide(color: widget.accent.withValues(alpha: 0.6)),
+              visualDensity: VisualDensity.compact,
+              materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
+          ),
       ],
     );
   }

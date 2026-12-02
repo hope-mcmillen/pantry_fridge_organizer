@@ -18,8 +18,25 @@ import 'package:pantry_fridge_organizer/widgets/ingredient_tile.dart';
 /// Pumps the app and waits out the `SharedPreferences` load that
 /// `PantryScreen` kicks off in `initState` -- until it finishes the screen is
 /// just a spinner, with no shelves to find.
+///
+/// Runs on a phone-sized portrait screen (like a Pixel). The test default is
+/// an 800x600 landscape window, where each shelf is too short to show a full
+/// row of cards, so card names end up scrolled out of view.
 Future<void> pumpPantryApp(WidgetTester tester) async {
+  tester.view.physicalSize = const Size(1080, 2400);
+  tester.view.devicePixelRatio = 2.625;
+  addTearDown(tester.view.reset);
+
   await tester.pumpWidget(const PantryOrganizerApp());
+  await tester.pumpAndSettle();
+}
+
+/// Scrolls [finder] into view inside its shelf, then taps it -- the same as a
+/// user would for a card in a lower row.
+Future<void> scrollToAndTap(WidgetTester tester, Finder finder) async {
+  await tester.ensureVisible(finder);
+  await tester.pumpAndSettle();
+  await tester.tap(finder);
   await tester.pumpAndSettle();
 }
 
@@ -152,8 +169,7 @@ void main() {
       (WidgetTester tester) async {
     await pumpPantryApp(tester);
 
-    await tester.tap(addTileOnShelf('Need to Buy'));
-    await tester.pumpAndSettle();
+    await scrollToAndTap(tester, addTileOnShelf('Need to Buy'));
 
     await tester.enterText(nameField, 'Oat Milk');
     await tester.tap(find.widgetWithText(FilledButton, 'Add'));
@@ -170,8 +186,7 @@ void main() {
       (WidgetTester tester) async {
     await pumpPantryApp(tester);
 
-    await tester.tap(addTileOnShelf('In My Fridge'));
-    await tester.pumpAndSettle();
+    await scrollToAndTap(tester, addTileOnShelf('In My Fridge'));
 
     await tester.enterText(nameField, 'milk');
     await tester.tap(find.widgetWithText(FilledButton, 'Add'));
@@ -202,8 +217,7 @@ void main() {
       (WidgetTester tester) async {
     await pumpPantryApp(tester);
 
-    await tester.tap(itemOnShelf('In My Fridge', 'Butter'));
-    await tester.pumpAndSettle();
+    await scrollToAndTap(tester, itemOnShelf('In My Fridge', 'Butter'));
     await tester.tap(find.widgetWithText(TextButton, 'Delete'));
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(FilledButton, 'Delete'));
@@ -230,11 +244,20 @@ void main() {
     expect(find.text('Tomorrow'), findsOneWidget);
     expect(find.text('Expired'), findsOneWidget);
 
-    double x(String name) =>
-        tester.getTopLeft(itemOnShelf('In My Fridge', name)).dx;
-    expect(x('Eggs'), lessThan(x('Milk')));
-    expect(x('Milk'), lessThan(x('Cheese')));
-    expect(x('Cheese'), lessThan(x('Butter')));
+    // Cards wrap onto more than one row on a phone, so compare reading order:
+    // top-to-bottom, then left-to-right within a row.
+    bool readsBefore(String first, String second) {
+      final a = tester.getTopLeft(itemOnShelf('In My Fridge', first));
+      final b = tester.getTopLeft(itemOnShelf('In My Fridge', second));
+      if ((a.dy - b.dy).abs() > 1) {
+        return a.dy < b.dy;
+      }
+      return a.dx < b.dx;
+    }
+
+    expect(readsBefore('Eggs', 'Milk'), isTrue);
+    expect(readsBefore('Milk', 'Cheese'), isTrue);
+    expect(readsBefore('Cheese', 'Butter'), isTrue);
   });
 
   testWidgets('moving an item to the shopping list clears its date',
@@ -280,15 +303,22 @@ void main() {
     ]);
     await pumpPantryApp(tester);
 
-    final moreBelow = find.descendant(
-      of: shelf('In My Fridge'),
-      matching: find.byKey(const ValueKey('more-below')),
+    // The button sits below the cards, so it never covers one.
+    expect(
+      find.descendant(
+        of: shelf('In My Fridge'),
+        matching: find.text('More below'),
+      ),
+      findsOneWidget,
     );
-    final fade = find.ancestor(
-      of: moreBelow,
-      matching: find.byType(AnimatedOpacity),
+    // "Need to Buy" is empty here, so it has nothing to scroll and no button.
+    expect(
+      find.descendant(
+        of: shelf('Need to Buy'),
+        matching: find.byKey(const ValueKey('more-below')),
+      ),
+      findsNothing,
     );
-    expect(tester.widget<AnimatedOpacity>(fade).opacity, 1);
 
     // A quick swipe over the cards scrolls the shelf instead of picking one up.
     final firstCardTop = tester.getTopLeft(find.text('Item 1')).dy;
@@ -296,6 +326,13 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.getTopLeft(find.text('Item 1')).dy, lessThan(firstCardTop));
     expect(itemOnShelf('In My Fridge', 'Item 1'), findsOneWidget);
+
+    // The button takes you to the end, then offers to go back up.
+    for (var i = 0; i < 10 && find.text('More below').evaluate().isNotEmpty; i++) {
+      await tester.tap(find.text('More below'));
+      await tester.pumpAndSettle();
+    }
+    expect(find.text('Back to top'), findsOneWidget);
   });
 }
 
